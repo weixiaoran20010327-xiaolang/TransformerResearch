@@ -1,0 +1,34 @@
+# Python virtual environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Testing cache
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Model weights and checkpoints
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.gguf
+checkpoints/
+
+# Build artifacts
+build/
+dist/
+
+# System files
+.DS_Store
+Thumbs.db
+*:Zone.Identifier

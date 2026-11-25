@@ -1,0 +1,38 @@
+
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "terminal.integrated.env.linux": {
+        "PYTHONPATH": "${workspaceFolder}"
+    },
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}"
+    ],
+
+    "editor.fontSize": 12,
+    "editor.lineHeight": 22,
+    "editor.tabSize": 4,
+    "editor.minimap.enabled": false,
+    "editor.wordWrap": "off",
+    "editor.bracketPairColorization.enabled": true,
+    "editor.guides.indentation": true,
+    "editor.stickyScroll.enabled": true,
+
+    "editor.autoIndent": "none",
+    "editor.formatOnPaste": false,
+    "editor.formatOnType": false,
+    "editor.insertSpaces": true,
+    "editor.detectIndentation": false,
+    "editor.pasteAs.enabled": false,
+
+    "workbench.tree.indent": 16,
+    "workbench.editor.showTabs": "multiple",
+    "workbench.sideBar.location": "left",
+    "workbench.panel.defaultLocation": "bottom",
+    "breadcrumbs.enabled": true,
+
+    "editor.inlineSuggest.enabled": false,
+
+    "files.readonlyInclude": {
+    
+    }
+}

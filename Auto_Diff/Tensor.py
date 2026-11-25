@@ -1,0 +1,285 @@
+import numpy as np
+import math
+
+def unbroadcast(grad, original_shape):
+
+    if grad.shape == original_shape:
+        return grad
+
+    while grad.ndim > len(original_shape):
+        grad = grad.sum(axis=0)
+
+    for axis, size in enumerate(original_shape):
+        if size == 1 and grad.shape[axis] != 1:
+            grad = grad.sum(axis=axis, keepdims=True)
+
+    return grad
+
+
+# Reset gradients of all nodes in the computational graph before backpropagation.
+# Unlike PyTorch, this implementation does not accumulate gradients across backward() calls.
+
+class Tensor:
+
+    def __init__(self, data, _parents=(), _op='', requires_grad=True):
+
+        self.data = np.array(data, dtype=float, copy=True)
+
+        self.requires_grad = requires_grad
+        self.grad = np.zeros_like(self.data) if requires_grad else None
+
+        self._prev = set(_parents)
+        self._op = _op
+        self._backward = lambda: None
+
+    def __add__(self, other):
+
+        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+
+        out_data = self.data + other.data
+        out_requires_grad = self.requires_grad or other.requires_grad
+        out = Tensor(out_data, (self, other), _op="add", requires_grad=out_requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += unbroadcast(out.grad, self.data.shape)
+            if other.requires_grad:
+                other.grad += unbroadcast(out.grad, other.data.shape)
+
+        out._backward = _backward
+
+        return out
+
+    ## 逐点相乘的定义 __mul__
+    def __mul__(self, other):
+
+        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+
+        out_data = self.data * other.data
+        out_requires_grad = self.requires_grad or other.requires_grad
+        out = Tensor(out_data, (self, other), _op="mul", requires_grad=out_requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += unbroadcast(out.grad * other.data, self.data.shape)
+            if other.requires_grad:
+                other.grad += unbroadcast(out.grad * self.data, other.data.shape)
+
+        out._backward = _backward
+
+        return out
+
+    # Currently supports only 2D matrix multiplication.
+    # Batched matrix multiplication will be implemented in future versions.
+    def __matmul__(self, other):
+
+        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+
+        if self.data.ndim != 2 or other.data.ndim != 2:
+            raise ValueError("Matrix multiplication requires 2D tensors.")
+
+        if self.data.shape[1] != other.data.shape[0]:
+            raise ValueError("Incompatible matrix dimensions.")
+
+        out_data = self.data @ other.data
+        out_requires_grad = self.requires_grad or other.requires_grad
+        out = Tensor(out_data, (self, other), _op="matmul", requires_grad=out_requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad @ other.data.T
+            if other.requires_grad:
+                other.grad += self.data.T @ out.grad
+
+        out._backward = _backward
+
+        return out
+
+    def __neg__(self):
+        return self * (-1)
+
+    def __sub__(self, other):
+        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+        return self + (-other)
+
+    def __pow__(self, power):
+
+        # Only support constant scalar exponents
+        if not isinstance(power, (int, float, np.integer, np.floating)):
+            raise TypeError("Power must be a scalar constant.")
+
+        # Forward propagation
+        out_data = self.data ** power
+        out = Tensor(out_data,(self,), _op="pow", requires_grad=self.requires_grad)
+
+        # Backward propagation
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad * power * (self.data ** (power - 1))
+
+        out._backward = _backward
+
+        return out
+
+    def __truediv__(self, other):
+        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+        return self * (other ** -1)
+
+    def sum(self):
+
+        # Forward propagation
+        out_data = np.sum(self.data)
+        out = Tensor(out_data,(self,), _op="sum", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += np.ones_like(self.data) * out.grad
+
+        out._backward = _backward
+
+        return out
+
+    def mean(self):
+        return self.sum() / self.data.size
+
+    def transpose(self):
+
+        if self.data.ndim != 2:
+            raise ValueError("Transpose requires a 2D tensor.")
+
+        out_data = self.data.T
+
+        out = Tensor(out_data, (self,), _op="transpose", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad.T
+
+        out._backward = _backward
+
+        return out
+
+    @property
+    def T(self):
+        return self.transpose()
+
+
+    ################## Activation Function ##################
+
+    def relu(self):
+        out = Tensor(np.maximum(0.0, self.data), (self,), _op="relu", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad * (self.data > 0)
+        out._backward = _backward
+
+        return out
+
+    def tanh(self):
+        out = Tensor(np.tanh(self.data), (self,), _op="tanh", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad * (1.0 - out.data ** 2)
+        out._backward = _backward
+
+        return out
+
+    def sigmoid(self):
+        out_data = 1.0 / (1.0 + np.exp(-self.data))
+        out = Tensor(out_data, (self,), _op="sigmoid", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad * out.data * (1.0 - out.data)
+        out._backward = _backward
+
+        return out
+
+    def softmax(self):       
+        # Subtract the maximum value along the last axis 
+        # to prevent exponential overflow and improve numerical stability.
+        shifted = self.data - np.max(self.data, axis=-1, keepdims=True)
+        exp_shifted = np.exp(shifted)
+
+        out_data = exp_shifted / np.sum(exp_shifted, axis=-1, keepdims=True)
+        
+        out = Tensor(out_data, (self,), _op="softmax", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                p = out.data
+                g = out.grad
+
+                dot = (p * g).sum(axis=-1, keepdims=True)
+                grad_x = p * (g - dot)
+
+                self.grad += grad_x
+                
+        out._backward = _backward
+
+        return out
+
+    ################## Backward and Topological Order ##################
+
+    def backward(self):
+        if self.data.size != 1:
+            raise RuntimeError("backward() requires a scalar output.")
+
+        topological_order = []
+        visited = set()
+
+        def build_topological_order(v):
+
+            if v not in visited:
+                visited.add(v)
+
+                for parent in v._prev:
+                    build_topological_order(parent)
+                # 直到遇到某个元素例如 x，x._pre = set()，从而 for 循环被打断，开始执行 topological_order.append(x)
+                topological_order.append(v)
+
+        build_topological_order(self)
+
+        for node in topological_order:
+            if node.requires_grad:
+                node.grad = np.zeros_like(node.data)
+
+        self.grad = np.ones_like(self.data)
+
+        for node in reversed(topological_order):
+            node._backward()
+
+
+
+
+if __name__ == "__main__":
+    np.random.seed(42)
+
+    X = Tensor(np.random.randn(5, 3), requires_grad=False)
+    W = Tensor(np.random.randn(3, 4), requires_grad=True)
+    b = Tensor(np.random.randn(1, 4), requires_grad=True)
+    Y = Tensor(np.random.randn(5, 4), requires_grad=False)
+
+    L = ((X @ W + b - Y) ** 2).mean()
+
+    L.backward()
+
+    print("Loss:", L.data)
+    print("W.grad:\n", W.grad)
+    print("b.grad:\n", b.grad)
+
+    E = X.data @ W.data + b.data - Y.data
+    N = E.size
+
+    W_grad_exact = (2.0 / N) * (X.data.T @ E)
+    b_grad_exact = (2.0 / N) * np.sum(E, axis=0, keepdims=True)
+
+    print("W gradient error:",
+          np.max(np.abs(W.grad - W_grad_exact)))
+
+    print("b gradient error:",
+          np.max(np.abs(b.grad - b_grad_exact)))
+
+
