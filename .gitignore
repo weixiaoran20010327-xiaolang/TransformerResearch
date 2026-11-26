@@ -31,4 +31,32 @@ dist/
 # System files
 .DS_Store
 Thumbs.db
+# Windows security metadata
+*:Zone.Identifier
+
+# C++ compiled artifacts
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+*.lib
+*.pyd
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+cmake_install.cmake
+
+# CUDA compiled artifacts
+*.cubin
+*.fatbin
+
+# Training outputs
+runs/
+logs/
+
+# Windows security metadata
 *:Zone.Identifier

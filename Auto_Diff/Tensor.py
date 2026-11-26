@@ -50,6 +50,9 @@ class Tensor:
 
         return out
 
+    def __radd__(self, other):
+        return self.__add__(other)
+
     ## 逐点相乘的定义 __mul__
     def __mul__(self, other):
 
@@ -68,6 +71,9 @@ class Tensor:
         out._backward = _backward
 
         return out
+
+    def __rmul__(self, other):
+        return self.__mul__(other)
 
     # Currently supports only 2D matrix multiplication.
     # Batched matrix multiplication will be implemented in future versions.
@@ -102,6 +108,9 @@ class Tensor:
         other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
         return self + (-other)
 
+    def __rsub__(self, other):
+        return (-self).__add__(other)
+
     def __pow__(self, power):
 
         # Only support constant scalar exponents
@@ -124,6 +133,9 @@ class Tensor:
     def __truediv__(self, other):
         other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
         return self * (other ** -1)
+
+    def __rtruediv__(self, other):
+        return (self ** -1).__mul__(other)
 
     def sum(self):
 
@@ -197,13 +209,13 @@ class Tensor:
 
         return out
 
-    def softmax(self):       
+    def softmax(self, axis=-1):       
         # Subtract the maximum value along the last axis 
         # to prevent exponential overflow and improve numerical stability.
-        shifted = self.data - np.max(self.data, axis=-1, keepdims=True)
+        shifted = self.data - np.max(self.data, axis=axis, keepdims=True)
         exp_shifted = np.exp(shifted)
 
-        out_data = exp_shifted / np.sum(exp_shifted, axis=-1, keepdims=True)
+        out_data = exp_shifted / np.sum(exp_shifted, axis=axis, keepdims=True)
         
         out = Tensor(out_data, (self,), _op="softmax", requires_grad=self.requires_grad)
 
@@ -212,7 +224,7 @@ class Tensor:
                 p = out.data
                 g = out.grad
 
-                dot = (p * g).sum(axis=-1, keepdims=True)
+                dot = (p * g).sum(axis=axis, keepdims=True)
                 grad_x = p * (g - dot)
 
                 self.grad += grad_x
