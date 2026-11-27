@@ -140,22 +140,37 @@ class Tensor:
     def __rtruediv__(self, other):
         return (self ** -1).__mul__(other)
 
-    def sum(self):
+    def sum(self, axis=None, keepdims=False):
 
         # Forward propagation
-        out_data = np.sum(self.data)
+        out_data = np.sum(self.data, axis=axis, keepdims=keepdims)
         out = Tensor(out_data,(self,), _op="sum", requires_grad=self.requires_grad)
 
         def _backward():
             if self.requires_grad:
-                self.grad += np.ones_like(self.data) * out.grad
+                grad = out.grad
+
+                # Restore reduced dimensions if necessary
+                if axis is not None and not keepdims and grad.ndim < self.data.ndim:
+                    grad = np.expand_dims(grad, axis)
+
+                # Broadcast the gradient to the original shape
+                self.grad += np.broadcast_to(grad, self.data.shape)
 
         out._backward = _backward
 
         return out
 
-    def mean(self):
-        return self.sum() / self.data.size
+    def mean(self, axis=None, keepdims=False):
+        
+        if axis is None:
+            return self.sum(keepdims=keepdims) / self.data.size
+
+        axes = axis if isinstance(axis, tuple) else (axis,)
+        total = self.sum(axis=axes, keepdims=keepdims)
+        count = math.prod(self.data.shape[dim] for dim in axes)
+        
+        return total / count
 
     def transpose(self):
 
