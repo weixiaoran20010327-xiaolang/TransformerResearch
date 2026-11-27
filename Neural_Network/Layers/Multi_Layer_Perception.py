@@ -2,7 +2,7 @@ import numpy as np
 
 from Neural_Network.Layers.Linear_Layer import Linear_Layer
 
-class Tensor_based_MLP:
+class MLP:
 
     def __init__(self, n_inputs, layer_sizes, activation="tanh"):
 

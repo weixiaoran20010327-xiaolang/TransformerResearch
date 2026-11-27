@@ -36,7 +36,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from Auto_Diff.Tensor import Tensor
-from Neural_Network.Layers.Multi_Layer_Perception_TensorBased import Tensor_based_MLP
+from Neural_Network.Layers.Multi_Layer_Perception import MLP
 
 # optimizors
 from Neural_Network.Optimizers.Stochastic_Gradient_Descent import SGD
@@ -62,7 +62,7 @@ Y_test = (np.sin(2 * X_test[:, 0]) * np.cos(X_test[:, 1]) +
 # 2. Initialize the MLP model
 # ==================================================
 n_inputs = 2; layer_sizes = [16, 16, 16, 16, 1]
-Model = Tensor_based_MLP(n_inputs, layer_sizes, activation="tanh")
+Model = MLP(n_inputs, layer_sizes, activation="tanh")
 
 num_parameters = sum(p.data.size for p in Model.parameters())
 print("Number of trainable parameters:", num_parameters)
