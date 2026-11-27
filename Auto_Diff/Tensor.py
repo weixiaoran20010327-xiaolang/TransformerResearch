@@ -75,16 +75,18 @@ class Tensor:
     def __rmul__(self, other):
         return self.__mul__(other)
 
-    # Currently supports only 2D matrix multiplication.
-    # Batched matrix multiplication will be implemented in future versions.
+    # Support batched matrix multiplication with broadcasting.
+    # In MHA, compute Q @ K^T and A @ V for all attention heads
+    # simultaneously by treating the leading dimensions as batch dimensions.
+    # Backward propagation transposes only the last two axes
+    # and reduces gradients along broadcasted dimensions.
     def __matmul__(self, other):
-
         other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
 
-        if self.data.ndim != 2 or other.data.ndim != 2:
-            raise ValueError("Matrix multiplication requires 2D tensors.")
-
-        if self.data.shape[1] != other.data.shape[0]:
+        if self.data.ndim < 2 or other.data.ndim < 2:
+            raise ValueError("Matrix multiplication requires at least 2D tensors.")
+        
+        if self.data.shape[-1] != other.data.shape[-2]:
             raise ValueError("Incompatible matrix dimensions.")
 
         out_data = self.data @ other.data
@@ -93,13 +95,14 @@ class Tensor:
 
         def _backward():
             if self.requires_grad:
-                self.grad += out.grad @ other.data.T
+                self.grad += unbroadcast(out.grad @ np.swapaxes(other.data, -1, -2), self.data.shape)
             if other.requires_grad:
-                other.grad += self.data.T @ out.grad
+                other.grad += unbroadcast(np.swapaxes(self.data, -1, -2) @ out.grad, other.data.shape)
 
         out._backward = _backward
 
         return out
+
 
     def __neg__(self):
         return self * (-1)
@@ -174,6 +177,49 @@ class Tensor:
     @property
     def T(self):
         return self.transpose()
+
+    ##### some operation for Multi-Head Attention
+    # Split the projected feature dimension into multiple attention heads.
+    # In MHA, Q and K are reshaped from (T, d_model)
+    # to (T, num_heads, d_k), where d_model = num_heads * d_k.
+    def reshape(self, *shape):        
+        original_shape = self.data.shape
+        
+        out_data = self.data.reshape(*shape)
+
+        out = Tensor(out_data, (self,), _op="reshape", requires_grad=self.requires_grad)
+        
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad.reshape(original_shape)
+
+        out._backward = _backward
+
+        return out
+
+    # Permute tensor axes to enable batched matrix multiplication in MHA.
+    # Q and K: (T, num_heads, d_k) -> (num_heads, T, d_k).
+    # K is further transposed to (num_heads, d_k, T)
+    # to compute attention scores Q @ K^T for all heads simultaneously.
+    def transpose(self, *axes):
+        if not axes:
+            axes = tuple(reversed(range(self.data.ndim)))
+
+        out_data = self.data.transpose(*axes)
+        
+        out = Tensor(out_data, (self,), _op="transpose", requires_grad=self.requires_grad)
+
+        ndim = self.data.ndim
+        normalized_axes = tuple(a + ndim if a < 0 else a for a in axes)
+        inverse_axes = np.argsort(normalized_axes)
+
+        def _backward():
+            if self.requires_grad:
+                self.grad += out.grad.transpose(inverse_axes)
+
+        out._backward = _backward
+
+        return out
 
 
     ################## Activation Function ##################
