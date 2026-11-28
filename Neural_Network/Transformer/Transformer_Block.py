@@ -1,3 +1,15 @@
+# Pre-LN Transformer Block
+# Layer normalization is applied before each sublayer
+# (Multi-Head Attention and Feed-Forward Network).
+# Residual connections preserve the identity path,
+# improving gradient flow and training stability.
+#
+# H = X + MHA(LayerNorm(X))
+# Y = H + FFN(LayerNorm(H))
+#
+# Input shape:  (B, T, d_model)
+# Output shape: (B, T, d_model)
+
 import numpy as np
 
 from Auto_Diff.Tensor import Tensor

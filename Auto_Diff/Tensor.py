@@ -236,6 +236,44 @@ class Tensor:
 
         return out
 
+    # self.data.shape = (M, d), indices.shape = (B, T)
+    # out.data.shape  = (B, T, d)
+    def gather(self, indices):
+        
+        # Validate the input tensor
+        if self.data.ndim != 2:
+            raise ValueError("Gather requires a 2D input tensor.")
+
+        # Convert indices to a NumPy array
+        indices = np.asarray(indices)
+
+        # Validate the shape of indices
+        if indices.ndim != 2:
+            raise ValueError("Indices must have shape (B, T).")
+
+        # Validate the data type of indices
+        if not np.issubdtype(indices.dtype, np.integer):
+            raise TypeError("Indices must contain integers.")
+
+        # Validate the index range
+        if np.any(indices < 0) or np.any(indices >= self.data.shape[0]):
+            raise IndexError("Gather indices are out of bounds.")
+
+        # Preserve indices for backward propagation
+        indices = indices.copy()
+        
+        out_data = self.data[indices]
+
+        out = Tensor(out_data, (self,), _op="gather", requires_grad=self.requires_grad)
+
+        def _backward():
+            if self.requires_grad:
+                np.add.at(self.grad, indices, out.grad)
+
+        out._backward = _backward
+
+        return out
+    
 
     ################## Activation Function ##################
 
