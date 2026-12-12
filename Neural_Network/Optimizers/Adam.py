@@ -19,7 +19,8 @@ class Adam:
 
     def zero_grad(self):
         for p in self.parameters:
-            p.grad = np.zeros_like(p.data)
+            if p.grad is not None:
+                p.grad.fill(0.0)
 
     def update_mv(self):
         for i in range(len(self.momentum)):
