@@ -19,15 +19,57 @@ class AdamW:
         if not np.isfinite(weight_decay) or weight_decay < 0:
             raise ValueError("weight_decay must be finite and non-negative.")
 
-        self.parameters = list(parameters)
+        parameters = list(parameters)
+
+        self.parameters = []
+        self.weight_decays = []
+
+        if not parameters:
+            raise ValueError("Parameter list must not be empty.")
+
+        # Case 1: Parameter groups
+        if isinstance(parameters[0], dict):
+
+            for group in parameters:
+
+                if not isinstance(group, dict):
+                    raise TypeError("Invalid parameter group.")
+
+                if "params" not in group:
+                    raise ValueError("Parameter group must contain params.")
+
+                group_decay = group.get("weight_decay", weight_decay)
+
+                if not np.isfinite(group_decay) or group_decay < 0:
+                    raise ValueError(
+                        "Group weight_decay must be finite and non-negative."
+                    )
+
+                for p in group["params"]:
+                    self.parameters.append(p)
+                    self.weight_decays.append(group_decay)
+
+        # Case 2: Ordinary parameter list
+        else:
+            for p in parameters:
+
+                if isinstance(p, dict):
+                    raise TypeError("Mixed parameter formats are not supported.")
+
+                self.parameters.append(p)
+                self.weight_decays.append(weight_decay)
+
+        # Validate flattened parameters
         if not self.parameters:
             raise ValueError("Parameter list must not be empty.")
 
         seen = set()
 
         for p in self.parameters:
+
             if id(p) in seen:
                 raise ValueError("Duplicate parameter detected.")
+
             if not p.requires_grad:
                 raise ValueError("All parameters must require gradients.")
 
@@ -79,7 +121,7 @@ class AdamW:
             momentum_bar = (self.momentum[i] / (1 - self.beta1 ** self.t))
             velocity_bar = (self.velocity[i] / (1 - self.beta2 ** self.t))
             
-            self.parameters[i].data *= (1.0 - self.lr * self.weight_decay)
+            self.parameters[i].data *= (1.0 - self.lr * self.weight_decays[i])
             self.parameters[i].data -= self.lr * momentum_bar / (np.sqrt(velocity_bar) + self.epsilon)
 
 

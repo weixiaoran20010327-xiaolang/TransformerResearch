@@ -73,7 +73,6 @@ class Transformer_Model:
         return self.lm_head.forward(S)
 
     def parameters(self):
-
         params = []
         seen = set()
 
@@ -92,6 +91,55 @@ class Transformer_Model:
 
         return params
 
+    def parameter_groups(self, weight_decay=0.01):
+
+        if not np.isfinite(weight_decay) or weight_decay < 0:
+            raise ValueError(
+                "weight_decay must be finite and non-negative."
+            )
+
+        no_decay_ids = set()
+
+        # 1. Transformer Blocks
+        for block in self.transformer_stack.blocks:
+
+            # Layer Normalization
+            for param in block.LN1.parameters():
+                no_decay_ids.add(id(param))
+
+            for param in block.LN2.parameters():
+                no_decay_ids.add(id(param))
+
+            # FFN biases
+            for layer in block.FFN.FFN.layers:
+                no_decay_ids.add(id(layer.b))
+
+        # 2. Final Layer Normalization
+        for param in self.transformer_stack.LN_final.parameters():
+            no_decay_ids.add(id(param))
+
+        # 3. Partition all trainable parameters
+        decay_params = []
+        no_decay_params = []
+
+        for param in self.parameters():
+
+            if id(param) in no_decay_ids:
+                no_decay_params.append(param)
+            else:
+                decay_params.append(param)
+
+        # 4. Construct parameter groups
+        return [
+            {
+                "params": decay_params,
+                "weight_decay": weight_decay
+            },
+            {
+                "params": no_decay_params,
+                "weight_decay": 0.0
+            }
+        ]
 
 
 
@@ -912,6 +960,24 @@ if __name__ == "__main__":
                 f"{expected_error.__name__}"
             )
 
+    groups = model.parameter_groups()
+
+    decay_params = groups[0]["params"]
+    no_decay_params = groups[1]["params"]
+
+    decay_ids = {id(p) for p in decay_params}
+    no_decay_ids = {id(p) for p in no_decay_params}
+    all_ids = {id(p) for p in model.parameters()}
+
+    assert decay_ids.isdisjoint(no_decay_ids)
+    assert decay_ids | no_decay_ids == all_ids
+
+    assert len(decay_params) == 6 * model.num_layers + 2
+    assert len(no_decay_params) == 6 * model.num_layers + 2
+
+    print("Decay tensors:", len(decay_params))
+    print("No-decay tensors:", len(no_decay_params))
+    print("Parameter groups: PASS")
     # =====================================================
     # Final Summary
     # =====================================================
