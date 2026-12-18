@@ -16,8 +16,6 @@ def unbroadcast(grad, original_shape):
     return grad
 
 
-# Reset gradients of all nodes in the computational graph before backpropagation.
-# Unlike PyTorch, this implementation does not accumulate gradients across backward() calls.
 
 class Tensor:
 
@@ -172,26 +170,13 @@ class Tensor:
         
         return total / count
 
-    def transpose(self):
-
-        if self.data.ndim != 2:
-            raise ValueError("Transpose requires a 2D tensor.")
-
-        out_data = self.data.T
-
-        out = Tensor(out_data, (self,), _op="transpose", requires_grad=self.requires_grad)
-
-        def _backward():
-            if self.requires_grad:
-                self.grad += out.grad.T
-
-        out._backward = _backward
-
-        return out
-
     @property
     def T(self):
         return self.transpose()
+
+    @property
+    def is_leaf(self):
+        return not self._prev
 
     ##### some operation for Multi-Head Attention
     # Split the projected feature dimension into multiple attention heads.
@@ -333,10 +318,47 @@ class Tensor:
         return out
 
     ################## Backward and Topological Order ##################
+    
+    """
+    Perform reverse-mode automatic differentiation.
 
-    def backward(self):
-        if self.data.size != 1:
-            raise RuntimeError("backward() requires a scalar output.")
+    Compute the pullback Df(x)'[cotangent] and accumulate
+    the resulting gradients into leaf tensors.
+
+    Parameters
+    ----------
+    cotangent : Tensor or array-like, optional
+        Coordinates of an output cotangent.
+        Its shape must exactly match the output shape.
+        Defaults to one for single-element outputs.
+
+    Notes
+    -----
+    Leaf gradients accumulate across backward() calls.
+    Intermediate gradients are reset before each backward pass.
+    """
+
+    def backward(self, cotangent=None):
+        
+        if not self.requires_grad:
+            raise RuntimeError(
+                "Cannot call backward() on a tensor that does not require gradients."
+            )
+
+        if cotangent is None:
+            if self.data.size != 1:
+                raise RuntimeError(
+                    "backward() requires an explicit cotangent for outputs with multiple or zero elements."
+                )
+            cotangent = np.ones_like(self.data)
+        else:
+            if isinstance(cotangent, Tensor):
+                cotangent = cotangent.data
+            cotangent = np.array(cotangent, dtype=self.data.dtype, copy=True)
+            if cotangent.shape != self.data.shape:
+                raise ValueError("Cotangent shape must match output shape.")
+            if not np.isfinite(cotangent).all():
+                raise ValueError("Cotangent must not contain NaN or Inf.")
 
         topological_order = []
         visited = set()
@@ -354,43 +376,14 @@ class Tensor:
         build_topological_order(self)
 
         for node in topological_order:
-            if node.requires_grad:
-                node.grad = np.zeros_like(node.data)
+            if node.requires_grad and not node.is_leaf:
+                node.grad.fill(0.0)
 
-        self.grad = np.ones_like(self.data)
+        self.grad += cotangent
 
         for node in reversed(topological_order):
             node._backward()
 
 
-
-
-if __name__ == "__main__":
-    np.random.seed(42)
-
-    X = Tensor(np.random.randn(5, 3), requires_grad=False)
-    W = Tensor(np.random.randn(3, 4), requires_grad=True)
-    b = Tensor(np.random.randn(1, 4), requires_grad=True)
-    Y = Tensor(np.random.randn(5, 4), requires_grad=False)
-
-    L = ((X @ W + b - Y) ** 2).mean()
-
-    L.backward()
-
-    print("Loss:", L.data)
-    print("W.grad:\n", W.grad)
-    print("b.grad:\n", b.grad)
-
-    E = X.data @ W.data + b.data - Y.data
-    N = E.size
-
-    W_grad_exact = (2.0 / N) * (X.data.T @ E)
-    b_grad_exact = (2.0 / N) * np.sum(E, axis=0, keepdims=True)
-
-    print("W gradient error:",
-          np.max(np.abs(W.grad - W_grad_exact)))
-
-    print("b gradient error:",
-          np.max(np.abs(b.grad - b_grad_exact)))
 
 
