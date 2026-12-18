@@ -258,7 +258,67 @@ class Tensor:
         out._backward = _backward
 
         return out
-    
+
+
+    @staticmethod
+    def concat(tensors, axis=0):
+        
+        tensors = tuple(tensors)
+
+        if not tensors:
+            raise ValueError("At least one tensor is required.")
+
+        if not all(isinstance(t, Tensor) for t in tensors):
+            raise TypeError("All inputs must be Tensor objects.")
+
+        if (
+            not isinstance(axis, (int, np.integer))
+            or isinstance(axis, (bool, np.bool_))
+        ):
+            raise TypeError("Axis must be an integer.")
+
+        ndim = tensors[0].data.ndim
+
+        if ndim == 0:
+            raise ValueError("Cannot concatenate scalar tensors.")
+
+        if any(t.data.ndim != ndim for t in tensors):
+            raise ValueError("All tensors must have the same number of dimensions.")
+
+        axis = int(axis)
+
+        if not -ndim <= axis < ndim:
+            raise ValueError("Axis is out of bounds.")
+
+        # Normalize negative axis.
+        axis %= ndim
+
+        # Validate non-concatenation dimensions.
+        reference_shape = tensors[0].data.shape
+
+        for t in tensors[1:]:
+            for dim in range(ndim):
+                if dim != axis and t.data.shape[dim] != reference_shape[dim]:
+                    raise ValueError(
+                        "Tensor shapes must match along all "
+                        "non-concatenation dimensions."
+                    )
+
+        out_data = np.concatenate([t.data for t in tensors], axis=axis)
+        out = Tensor(out_data, tensors, _op="concat",
+                     requires_grad=any(t.requires_grad for t in tensors))
+
+        # Split at the original boundaries, including repeated inputs.
+        boundaries = np.cumsum([t.data.shape[axis] for t in tensors[:-1]])
+
+        def _backward():
+            if out.requires_grad:
+                for t, grad in zip(tensors, np.split(out.grad, boundaries, axis=axis)):
+                    if t.requires_grad:
+                        t.grad += grad
+
+        out._backward = _backward
+        return out
 
     ################## Activation Function ##################
 
