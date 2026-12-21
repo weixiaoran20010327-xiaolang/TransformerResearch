@@ -58,8 +58,8 @@ class Cross_Entropy_Loss:
         partition = exp_logits.sum(axis=-1, keepdims=True)
         loss = (np.log(partition[..., 0]) - target_logits).mean()
 
-        out = Tensor(loss, (logits,), _op="cross_entropy", requires_grad=logits.requires_grad)
-        if logits.requires_grad:
+        out = Tensor(loss, (logits,), _op="cross_entropy", requires_grad=Tensor._requires_grad(logits))
+        if out.requires_grad:
             exp_logits /= partition
             exp_logits[target_indices] -= 1.0
 

@@ -1,6 +1,10 @@
 import numpy as np
 import math
 
+from Auto_Diff.Grad_Mode import is_grad_enabled
+
+
+
 def unbroadcast(grad, original_shape):
 
     if grad.shape == original_shape:
@@ -19,28 +23,41 @@ def unbroadcast(grad, original_shape):
 
 class Tensor:
 
+    @staticmethod
+    def _requires_grad(*tensors):
+        return (
+            is_grad_enabled()
+            and any(t.requires_grad for t in tensors)
+        )
+
     def __init__(self, data, _parents=(), _op='', requires_grad=True):
 
         self.data = np.array(data, dtype=float, copy=True)
 
         self.requires_grad = requires_grad
-        self.grad = np.zeros_like(self.data) if requires_grad else None
 
-        self._prev = set(_parents)
-        self._op = _op
+        self.grad = (np.zeros_like(self.data) if self.requires_grad else None)
+
+        self._prev = set(_parents) if self.requires_grad else set()
+        self._op = _op if self.requires_grad else ""
         self._backward = lambda: None
 
     def __add__(self, other):
-
-        other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
+        other = (other if isinstance(other, Tensor) else Tensor(other, requires_grad=False))
 
         out_data = self.data + other.data
-        out_requires_grad = self.requires_grad or other.requires_grad
+
+        out_requires_grad = Tensor._requires_grad(self, other)
+
         out = Tensor(out_data, (self, other), _op="add", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
                 self.grad += unbroadcast(out.grad, self.data.shape)
+
             if other.requires_grad:
                 other.grad += unbroadcast(out.grad, other.data.shape)
 
@@ -57,8 +74,11 @@ class Tensor:
         other = other if isinstance(other, Tensor) else Tensor(other, requires_grad=False)
 
         out_data = self.data * other.data
-        out_requires_grad = self.requires_grad or other.requires_grad
+        out_requires_grad = Tensor._requires_grad(self, other)
         out = Tensor(out_data, (self, other), _op="mul", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -88,8 +108,11 @@ class Tensor:
             raise ValueError("Incompatible matrix dimensions.")
 
         out_data = self.data @ other.data
-        out_requires_grad = self.requires_grad or other.requires_grad
+        out_requires_grad = Tensor._requires_grad(self, other)
         out = Tensor(out_data, (self, other), _op="matmul", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -120,10 +143,17 @@ class Tensor:
 
         # Forward propagation
         out_data = self.data ** power
-        out = Tensor(out_data,(self,), _op="pow", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="pow", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         # Backward propagation
         def _backward():
+            if power == 0:
+                return
+
             if self.requires_grad:
                 self.grad += out.grad * power * (self.data ** (power - 1))
 
@@ -142,7 +172,11 @@ class Tensor:
 
         # Forward propagation
         out_data = np.sum(self.data, axis=axis, keepdims=keepdims)
-        out = Tensor(out_data,(self,), _op="sum", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="sum", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -183,12 +217,16 @@ class Tensor:
     # In MHA, Q and K are reshaped from (T, d_model)
     # to (T, num_heads, d_k), where d_model = num_heads * d_k.
     def reshape(self, *shape):        
-        original_shape = self.data.shape
-        
         out_data = self.data.reshape(*shape)
 
-        out = Tensor(out_data, (self,), _op="reshape", requires_grad=self.requires_grad)
-        
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="reshape", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
+
+        original_shape = self.data.shape
+
         def _backward():
             if self.requires_grad:
                 self.grad += out.grad.reshape(original_shape)
@@ -207,7 +245,11 @@ class Tensor:
 
         out_data = self.data.transpose(*axes)
         
-        out = Tensor(out_data, (self,), _op="transpose", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="transpose", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         ndim = self.data.ndim
         normalized_axes = tuple(a + ndim if a < 0 else a for a in axes)
@@ -244,12 +286,16 @@ class Tensor:
         if np.any(indices < 0) or np.any(indices >= self.data.shape[0]):
             raise IndexError("Gather indices are out of bounds.")
 
-        # Preserve indices for backward propagation
-        indices = indices.copy()
-        
         out_data = self.data[indices]
 
-        out = Tensor(out_data, (self,), _op="gather", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="gather", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
+
+        # Preserve indices for backward propagation
+        indices = indices.copy()
 
         def _backward():
             if self.requires_grad:
@@ -305,8 +351,11 @@ class Tensor:
                     )
 
         out_data = np.concatenate([t.data for t in tensors], axis=axis)
-        out = Tensor(out_data, tensors, _op="concat",
-                     requires_grad=any(t.requires_grad for t in tensors))
+        out_requires_grad = Tensor._requires_grad(*tensors)
+        out = Tensor(out_data, tensors, _op="concat", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         # Split at the original boundaries, including repeated inputs.
         boundaries = np.cumsum([t.data.shape[axis] for t in tensors[:-1]])
@@ -323,7 +372,11 @@ class Tensor:
     ################## Activation Function ##################
 
     def relu(self):
-        out = Tensor(np.maximum(0.0, self.data), (self,), _op="relu", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(np.maximum(0.0, self.data), (self,), _op="relu", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -333,7 +386,11 @@ class Tensor:
         return out
 
     def tanh(self):
-        out = Tensor(np.tanh(self.data), (self,), _op="tanh", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(np.tanh(self.data), (self,), _op="tanh", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -344,7 +401,11 @@ class Tensor:
 
     def sigmoid(self):
         out_data = 1.0 / (1.0 + np.exp(-self.data))
-        out = Tensor(out_data, (self,), _op="sigmoid", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="sigmoid", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
@@ -361,7 +422,11 @@ class Tensor:
 
         out_data = exp_shifted / np.sum(exp_shifted, axis=axis, keepdims=True)
         
-        out = Tensor(out_data, (self,), _op="softmax", requires_grad=self.requires_grad)
+        out_requires_grad = Tensor._requires_grad(self)
+        out = Tensor(out_data, (self,), _op="softmax", requires_grad=out_requires_grad)
+
+        if not out.requires_grad:
+            return out
 
         def _backward():
             if self.requires_grad:
