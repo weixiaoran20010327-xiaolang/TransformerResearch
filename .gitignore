@@ -60,3 +60,11 @@ logs/
 
 # Windows security metadata
 *:Zone.Identifier
+# Raw datasets
+/Datasets/
+
+# Preprocessed training data
+/Experiments/*/processed/
+
+# Generated tokenizer files
+/Experiments/*/tokenizer.json

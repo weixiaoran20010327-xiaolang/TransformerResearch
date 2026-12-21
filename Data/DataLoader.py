@@ -10,7 +10,8 @@ class DataLoader:
         batch_size,
         shuffle=True,
         drop_last=False,
-        seed=None
+        seed=None,
+        pad_id=None
     ):
         # Validate dataset interface
         if not hasattr(dataset, "__len__") or not hasattr(dataset, "__getitem__"):
@@ -32,6 +33,13 @@ class DataLoader:
         if not isinstance(drop_last, (bool, np.bool_)):
             raise TypeError("drop_last must be a boolean.")
 
+        if pad_id is not None:
+            if isinstance(pad_id, bool) or not isinstance(pad_id, Integral):
+                raise TypeError("pad_id must be an integer.")
+            if pad_id < 0:
+                raise ValueError("pad_id must be non-negative.")
+
+        self.pad_id = pad_id
         self.dataset = dataset
         self.batch_size = int(batch_size)
         self.shuffle = bool(shuffle)
@@ -60,4 +68,16 @@ class DataLoader:
 
             samples = [self.dataset[idx] for idx in batch_indices]
             x, y = zip(*samples)
-            yield np.stack(x), np.stack(y)
+            if self.pad_id is None:
+                yield np.stack(x), np.stack(y)
+                continue
+
+            width = max(len(row) for row in x)
+            shape = (len(samples), width)
+            X = np.full(shape, self.pad_id, dtype=np.int64)
+            Y = np.full(shape, self.pad_id, dtype=np.int64)
+            for i, (inputs, targets) in enumerate(samples):
+                X[i, :len(inputs)] = inputs
+                Y[i, :len(targets)] = targets
+
+            yield X, Y
