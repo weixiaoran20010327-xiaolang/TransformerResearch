@@ -2,6 +2,7 @@ import logging
 import sys
 from functools import partial
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 
@@ -12,14 +13,31 @@ from Data.Sequence_IO import load_sequences
 from Data.Sequence_Dataset import Sequence_Dataset
 from Data.DataLoader import DataLoader
 from Data.Collate import pad_collate
+from Neural_Network.Optimizers.AdamW import AdamW
+from Neural_Network.Loss.Cross_Entropy_Loss import Cross_Entropy_Loss
+from Neural_Network.Transformer.Transformer_Model import Transformer_Model
 from Tokenizer.Character_Tokenizer import Character_Tokenizer
+from Training.Test_Trainer import evaluate_loss
+from Training.Trainer import train_one_epoch
 
 from Experiments.Tang_Poetry.Config import (
     TRAIN_PATH,
     VAL_PATH,
     TOKENIZER_PATH,
     MAX_SEQ_LEN,
+    NUM_LAYERS,
+    D_MODEL,
+    NUM_HEADS,
+    D_K,
+    D_V,
+    D_FF,
     BATCH_SIZE,
+    NUM_EPOCHS,
+    LEARNING_RATE,
+    BETA1,
+    BETA2,
+    EPS,
+    WEIGHT_DECAY,
     SEED,
 )
 
@@ -87,6 +105,28 @@ def log_dataloader_stats(name, loader, pad_id):
                 name, batch_count, total_tokens, valid_tokens, pad_tokens, 100 * padding_ratio)
 
 
+def build_model(vocab_size):
+    return Transformer_Model(
+        vocab_size=vocab_size,
+        max_seq_len=MAX_SEQ_LEN,
+        num_layers=NUM_LAYERS,
+        d_model=D_MODEL,
+        num_heads=NUM_HEADS,
+        d_k=D_K,
+        d_v=D_V,
+        d_ff=D_FF,
+    )
+
+def build_optimizer(model):
+    return AdamW(
+        model.parameter_groups(weight_decay=WEIGHT_DECAY),
+        lr=LEARNING_RATE,
+        beta1=BETA1,
+        beta2=BETA2,
+        epsilon=EPS,
+    )
+
+
 def main():
     tokenizer = Character_Tokenizer.load(TOKENIZER_PATH)
     train_dataset, val_dataset = build_datasets()
@@ -103,6 +143,54 @@ def main():
 
     log_dataloader_stats("训练集", train_loader, tokenizer.pad_id)
     log_dataloader_stats("验证集", val_loader, tokenizer.pad_id)
+
+    np.random.seed(SEED)
+
+    model = build_model(vocab_size=len(tokenizer))
+    parameters = model.parameters()
+    num_tensors = len(parameters)
+    num_parameters = sum(param.data.size for param in parameters)
+
+    logger.info("可学习参数张量数量 %d", num_tensors)
+    logger.info("可学习标量参数总数 %d", num_parameters)
+
+    optimizer = build_optimizer(model)
+    loss_fn = Cross_Entropy_Loss()
+
+    initial_val_loss = evaluate_loss(
+        model,
+        val_loader,
+        loss_fn,
+        ignore_index=tokenizer.pad_id,
+    )
+
+    logger.info(
+        "Initial Validation Loss = %.6f | Perplexity = %.2f",
+        initial_val_loss,
+        np.exp(initial_val_loss),
+    )
+
+    best_val_loss = float("inf")
+    for epoch in range(1, NUM_EPOCHS + 1):
+        start_time = perf_counter()
+
+        train_loss = train_one_epoch(
+            model, train_loader, loss_fn, optimizer, ignore_index=tokenizer.pad_id
+        )
+        val_loss = evaluate_loss(
+            model, val_loader, loss_fn, ignore_index=tokenizer.pad_id
+        )
+        val_perplexity = np.exp(val_loss)
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+
+        elapsed = perf_counter() - start_time
+        logger.info(
+            "Epoch %d/%d | Training Loss = %.6f | Validation Loss = %.6f | "
+            "Validation Perplexity = %.2f | Time = %.2fs | Best Validation Loss = %.6f",
+            epoch, NUM_EPOCHS, train_loss, val_loss, val_perplexity, elapsed, best_val_loss,
+        )
 
 
 if __name__ == "__main__":
