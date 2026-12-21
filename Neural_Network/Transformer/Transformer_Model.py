@@ -1,5 +1,7 @@
 import numpy as np
 
+from Auto_Diff.Tensor import Tensor
+
 from Neural_Network.Embedding.Token_Embedding import Token_Embedding
 from Neural_Network.Embedding.Positional_Embedding import Positional_Embedding
 from Neural_Network.Transformer.Transformer_Stack import Transformer_Stack
@@ -90,6 +92,59 @@ class Transformer_Model:
                     seen.add(param_id)
 
         return params
+
+    def named_parameters(self) -> dict[str, Tensor]:
+        # Include frozen weights. The LM head shares the token embedding.
+        params = {
+            "token_embedding.E": self.token_embedding.E,
+            "position_embedding.R": self.position_embedding.R,
+        }
+        for i, block in enumerate(self.transformer_stack.blocks):
+            prefix = f"transformer_stack.blocks.{i}."
+            params[prefix + "LN1.gamma"] = block.LN1.gamma
+            params[prefix + "LN1.beta"] = block.LN1.beta
+            params[prefix + "MHA.W_Q"] = block.MHA.W_Q
+            params[prefix + "MHA.W_K"] = block.MHA.W_K
+            params[prefix + "MHA.W_V"] = block.MHA.W_V
+            params[prefix + "MHA.W_O"] = block.MHA.W_O
+            params[prefix + "LN2.gamma"] = block.LN2.gamma
+            params[prefix + "LN2.beta"] = block.LN2.beta
+            for j, layer in enumerate(block.FFN.FFN.layers, start=1):
+                params[prefix + f"FFN.W{j}"] = layer.W
+                params[prefix + f"FFN.b{j}"] = layer.b
+
+        final = self.transformer_stack.LN_final
+        params["transformer_stack.LN_final.gamma"] = final.gamma
+        params["transformer_stack.LN_final.beta"] = final.beta
+        return params
+
+    def state_dict(self):
+        return {
+            name: param.data.copy()
+            for name, param in self.named_parameters().items()
+        }
+
+    def load_state_dict(self, state):
+        if not isinstance(state, dict):
+            raise TypeError("Model state must be a dictionary.")
+
+        params = self.named_parameters()
+        if params.keys() != state.keys():
+            raise ValueError(
+                f"Missing keys: {params.keys() - state.keys()}, "
+                f"unexpected keys: {state.keys() - params.keys()}."
+            )
+
+        # Validate the entire snapshot before changing any weights.
+        for name, param in params.items():
+            value = state[name]
+            if not isinstance(value, np.ndarray) or value.dtype != param.data.dtype:
+                raise TypeError(f"{name} must be a NumPy array of dtype {param.data.dtype}.")
+            if value.shape != param.data.shape:
+                raise ValueError(f"{name}: expected shape {param.data.shape}, got {value.shape}.")
+
+        for name, param in params.items():
+            param.data[...] = state[name]
 
     def parameter_groups(self, weight_decay=0.01):
 

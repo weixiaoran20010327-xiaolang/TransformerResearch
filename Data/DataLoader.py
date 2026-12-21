@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 from numbers import Integral
 
@@ -43,6 +45,12 @@ class DataLoader:
         self.drop_last = bool(drop_last)
 
         self.rng = np.random.default_rng(seed)
+
+    def state_dict(self):
+        return {"rng_state": copy.deepcopy(self.rng.bit_generator.state)}
+
+    def load_state_dict(self, state):
+        self.rng.bit_generator.state = copy.deepcopy(state["rng_state"])
 
     def __len__(self):
         batches, remainder = divmod(len(self.dataset), self.batch_size)

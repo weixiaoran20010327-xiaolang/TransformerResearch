@@ -1,3 +1,5 @@
+from numbers import Integral, Real
+
 import numpy as np
 
 
@@ -23,6 +25,7 @@ class AdamW:
 
         self.parameters = []
         self.weight_decays = []
+        self._groups = []
 
         if not parameters:
             raise ValueError("Parameter list must not be empty.")
@@ -45,9 +48,11 @@ class AdamW:
                         "Group weight_decay must be finite and non-negative."
                     )
 
+                start = len(self.parameters)
                 for p in group["params"]:
                     self.parameters.append(p)
                     self.weight_decays.append(group_decay)
+                self._groups.append((start, len(self.parameters), group_decay))
 
         # Case 2: Ordinary parameter list
         else:
@@ -58,6 +63,8 @@ class AdamW:
 
                 self.parameters.append(p)
                 self.weight_decays.append(weight_decay)
+
+            self._groups.append((0, len(self.parameters), weight_decay))
 
         # Validate flattened parameters
         if not self.parameters:
@@ -84,6 +91,113 @@ class AdamW:
         self.momentum = [np.zeros_like(p.data) for p in self.parameters]
         self.velocity = [np.zeros_like(p.data) for p in self.parameters]
         self.t = 0
+
+    def _parameter_names(self, named_parameters):
+        if not isinstance(named_parameters, dict):
+            raise TypeError("named_parameters must be a dictionary.")
+
+        by_id = {}
+        for name, param in named_parameters.items():
+            if not isinstance(name, str) or not name:
+                raise ValueError("Parameter names must be non-empty strings.")
+            if id(param) in by_id:
+                raise ValueError(f"Duplicate parameter registration: {name}.")
+            by_id[id(param)] = name
+
+        if any(id(p) not in by_id for p in self.parameters):
+            raise ValueError("An optimizer parameter is missing from named_parameters.")
+        return [by_id[id(p)] for p in self.parameters]
+
+    def state_dict(self, named_parameters):
+        names = self._parameter_names(named_parameters)
+        groups = []
+        for start, end, default in self._groups:
+            # Empty groups have no entry in the flattened decay list.
+            decay = self.weight_decays[start] if start < end else default
+            if any(w != decay for w in self.weight_decays[start:end]):
+                raise ValueError("Inconsistent weight decay within a parameter group.")
+            groups.append({"params": names[start:end], "weight_decay": decay})
+
+        return {
+            "lr": self.lr,
+            "weight_decay": self.weight_decay,
+            "beta1": self.beta1,
+            "beta2": self.beta2,
+            "epsilon": self.epsilon,
+            "t": self.t,
+            "param_groups": groups,
+            "momentum": {name: self.momentum[i].copy() for i, name in enumerate(names)},
+            "velocity": {name: self.velocity[i].copy() for i, name in enumerate(names)},
+        }
+
+    @staticmethod
+    def _validate_scalar(name, value):
+        if isinstance(value, bool) or not isinstance(value, Real) or not np.isfinite(value):
+            raise ValueError(f"{name} must be a finite real number.")
+        if name in ("lr", "epsilon") and value <= 0:
+            raise ValueError(f"{name} must be positive.")
+        if name in ("beta1", "beta2") and not 0 <= value < 1:
+            raise ValueError(f"{name} must be in [0, 1).")
+        if name == "weight_decay" and value < 0:
+            raise ValueError("weight_decay must be non-negative.")
+
+    def load_state_dict(self, state, named_parameters):
+        names = self._parameter_names(named_parameters)
+        scalars = ("lr", "weight_decay", "beta1", "beta2", "epsilon")
+        keys = {*scalars, "t", "param_groups", "momentum", "velocity"}
+        if not isinstance(state, dict) or state.keys() != keys:
+            raise ValueError("Invalid AdamW state keys.")
+
+        for key in scalars:
+            self._validate_scalar(key, state[key])
+        step = state["t"]
+        if isinstance(step, bool) or not isinstance(step, Integral) or step < 0:
+            raise ValueError("Step must be a non-negative integer.")
+
+        saved_groups = state["param_groups"]
+        if not isinstance(saved_groups, list) or len(saved_groups) != len(self._groups):
+            raise ValueError("Parameter group count mismatch.")
+
+        groups = []
+        weight_decays = []
+        for i, (start, end, _) in enumerate(self._groups):
+            group = saved_groups[i]
+            if not isinstance(group, dict) or group.keys() != {"params", "weight_decay"}:
+                raise ValueError(f"Invalid parameter group {i}.")
+            members = group["params"]
+            if (not isinstance(members, list) or len(members) != end - start
+                    or set(members) != set(names[start:end])):
+                raise ValueError(f"Parameter membership mismatch in group {i}.")
+            decay = group["weight_decay"]
+            self._validate_scalar("weight_decay", decay)
+            groups.append((start, end, decay))
+            weight_decays.extend([decay] * (end - start))
+
+        # Rebuild both lists in the current optimizer's parameter order.
+        moments = {}
+        for key in ("momentum", "velocity"):
+            saved = state[key]
+            if not isinstance(saved, dict) or saved.keys() != set(names):
+                raise ValueError(f"Parameter names mismatch in {key}.")
+            moments[key] = []
+            for name, param in zip(names, self.parameters):
+                value = saved[name]
+                if not isinstance(value, np.ndarray) or value.dtype != param.data.dtype:
+                    raise TypeError(f"Invalid {key} dtype for {name}.")
+                if value.shape != param.data.shape:
+                    raise ValueError(f"Invalid {key} shape for {name}.")
+                if not np.isfinite(value).all() or (key == "velocity" and np.any(value < 0)):
+                    raise ValueError(f"Invalid {key} values for {name}.")
+                moments[key].append(value.copy())
+
+        # Commit only after every group and moment has passed validation.
+        for key in scalars:
+            setattr(self, key, state[key])
+        self.t = int(step)
+        self._groups = groups
+        self.weight_decays = weight_decays
+        self.momentum = moments["momentum"]
+        self.velocity = moments["velocity"]
 
     def zero_grad(self):
         for p in self.parameters:
