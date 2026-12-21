@@ -3,6 +3,9 @@ import numpy as np
 from Data.DataLoader import DataLoader
 from Data.Sequence_Dataset import Sequence_Dataset
 
+from functools import partial
+from Data.Collate import pad_collate
+
 
 def test_sequence_dataset():
     sequences = [np.arange(129), np.arange(130), [200, 201]]
@@ -19,7 +22,12 @@ def test_sequence_dataset():
         assert np.array_equal(x, sequences[index][start:end])
         assert np.array_equal(y, sequences[index][start + 1:end + 1])
 
-    loader = DataLoader(dataset, batch_size=3, shuffle=False, pad_id=202)
+    loader = DataLoader(
+        dataset,
+        batch_size=3,
+        shuffle=False,
+        collate_fn=partial(pad_collate, pad_id=202),
+    )
     (X, Y), (last_x, last_y) = list(loader)
     assert X.shape == Y.shape == (3, 128)
     assert X[2, 0] == 128 and Y[2, 0] == 129

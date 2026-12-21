@@ -11,7 +11,7 @@ class DataLoader:
         shuffle=True,
         drop_last=False,
         seed=None,
-        pad_id=None
+        collate_fn=None
     ):
         # Validate dataset interface
         if not hasattr(dataset, "__len__") or not hasattr(dataset, "__getitem__"):
@@ -33,19 +33,15 @@ class DataLoader:
         if not isinstance(drop_last, (bool, np.bool_)):
             raise TypeError("drop_last must be a boolean.")
 
-        if pad_id is not None:
-            if isinstance(pad_id, bool) or not isinstance(pad_id, Integral):
-                raise TypeError("pad_id must be an integer.")
-            if pad_id < 0:
-                raise ValueError("pad_id must be non-negative.")
+        if collate_fn is not None and not callable(collate_fn):
+            raise TypeError("collate_fn must be callable.")
 
-        self.pad_id = pad_id
+        self.collate_fn = collate_fn
         self.dataset = dataset
         self.batch_size = int(batch_size)
         self.shuffle = bool(shuffle)
         self.drop_last = bool(drop_last)
 
-        # Initialize independent random number generator
         self.rng = np.random.default_rng(seed)
 
     def __len__(self):
@@ -67,17 +63,10 @@ class DataLoader:
                 break
 
             samples = [self.dataset[idx] for idx in batch_indices]
-            x, y = zip(*samples)
-            if self.pad_id is None:
-                yield np.stack(x), np.stack(y)
-                continue
+            if self.collate_fn is None:
+                x, y = zip(*samples)
+                batch = np.stack(x), np.stack(y)
+            else:
+                batch = self.collate_fn(samples)
 
-            width = max(len(row) for row in x)
-            shape = (len(samples), width)
-            X = np.full(shape, self.pad_id, dtype=np.int64)
-            Y = np.full(shape, self.pad_id, dtype=np.int64)
-            for i, (inputs, targets) in enumerate(samples):
-                X[i, :len(inputs)] = inputs
-                Y[i, :len(targets)] = targets
-
-            yield X, Y
+            yield batch
