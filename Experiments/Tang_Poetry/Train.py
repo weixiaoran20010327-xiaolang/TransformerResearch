@@ -17,13 +17,16 @@ from Neural_Network.Optimizers.AdamW import AdamW
 from Neural_Network.Loss.Cross_Entropy_Loss import Cross_Entropy_Loss
 from Neural_Network.Transformer.Transformer_Model import Transformer_Model
 from Tokenizer.Character_Tokenizer import Character_Tokenizer
-from Training.Test_Trainer import evaluate_loss
-from Training.Trainer import train_one_epoch
+from Training.Trainer import train_one_epoch, evaluate_loss
+
+from Training.Checkpoint import save_checkpoint, load_checkpoint
 
 from Experiments.Tang_Poetry.Config import (
     TRAIN_PATH,
     VAL_PATH,
     TOKENIZER_PATH,
+    BEST_CHECKPOINT_PATH,
+    LAST_CHECKPOINT_PATH,
     MAX_SEQ_LEN,
     NUM_LAYERS,
     D_MODEL,
@@ -105,8 +108,8 @@ def log_dataloader_stats(name, loader, pad_id):
                 name, batch_count, total_tokens, valid_tokens, pad_tokens, 100 * padding_ratio)
 
 
-def build_model(vocab_size):
-    return Transformer_Model(
+def build_model_config(vocab_size):
+    return dict(
         vocab_size=vocab_size,
         max_seq_len=MAX_SEQ_LEN,
         num_layers=NUM_LAYERS,
@@ -116,6 +119,11 @@ def build_model(vocab_size):
         d_v=D_V,
         d_ff=D_FF,
     )
+
+
+def build_model(vocab_size):
+    return Transformer_Model(**build_model_config(vocab_size))
+
 
 def build_optimizer(model):
     return AdamW(
@@ -141,7 +149,11 @@ def main():
         tokenizer.pad_id,
     )
 
-    log_dataloader_stats("训练集", train_loader, tokenizer.pad_id)
+    loader_state = train_loader.state_dict()
+    try:
+        log_dataloader_stats("训练集", train_loader, tokenizer.pad_id)
+    finally:
+        train_loader.load_state_dict(loader_state)
     log_dataloader_stats("验证集", val_loader, tokenizer.pad_id)
 
     np.random.seed(SEED)
@@ -170,7 +182,9 @@ def main():
         np.exp(initial_val_loss),
     )
 
+    model_config = build_model_config(len(tokenizer))
     best_val_loss = float("inf")
+    
     for epoch in range(1, NUM_EPOCHS + 1):
         start_time = perf_counter()
 
@@ -182,8 +196,18 @@ def main():
         )
         val_perplexity = np.exp(val_loss)
 
+        checkpoint_paths = [LAST_CHECKPOINT_PATH]
         if val_loss < best_val_loss:
             best_val_loss = val_loss
+            checkpoint_paths.append(BEST_CHECKPOINT_PATH)
+
+        for path in checkpoint_paths:
+            save_checkpoint(
+                path, model, optimizer, train_loader,
+                epoch=epoch,
+                best_val_loss=best_val_loss,
+                model_config=model_config,
+            )
 
         elapsed = perf_counter() - start_time
         logger.info(
