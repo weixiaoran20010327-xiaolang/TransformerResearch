@@ -8,7 +8,7 @@ DATA_PATH = (
 )
 
 PROCESSED_DIR = EXPERIMENT_DIR / "processed"
-CHECKPOINT_DIR = EXPERIMENT_DIR / "checkpoints" / "yishan_gpt_4L_30E"
+CHECKPOINT_DIR = EXPERIMENT_DIR / "checkpoints" / "yishan_gpt_4L_30E_iterator"
 
 TRAIN_PATH = PROCESSED_DIR / "train_sequences.npz"
 VAL_PATH = PROCESSED_DIR / "val_sequences.npz"
