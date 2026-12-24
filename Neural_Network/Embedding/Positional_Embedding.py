@@ -241,6 +241,7 @@ if __name__ == "__main__":
 
     print("\n4. Combined backward propagation")
 
+    positional_embedding.R.grad.fill(0.0)
     torch_token_embedding.zero_grad()
     torch_positional_embedding.zero_grad()
 

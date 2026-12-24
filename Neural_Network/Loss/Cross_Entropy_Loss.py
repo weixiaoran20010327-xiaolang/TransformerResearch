@@ -65,8 +65,8 @@ class Cross_Entropy_Loss:
 
             local_grad = exp_logits
 
-            def _backward():
-                logits.grad[valid_mask] += local_grad * (out.grad / num_valid)
+            def _backward(out_grad):
+                logits.grad[valid_mask] += local_grad * (out_grad / num_valid)
 
             out._backward = _backward
 

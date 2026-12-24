@@ -7,7 +7,7 @@ class Value:
         self.data = float(data)
         self.grad = 0.0
         self._prev = set(_parents)
-        self._backward = lambda: None
+        self._backward = lambda out_grad: None
 
     ## overload operator
     def __add__(self, other):
@@ -15,8 +15,8 @@ class Value:
 
         out = Value(self.data + other.data, (self, other))
 
-        def _backward():
-            self.grad += out.grad; other.grad += out.grad
+        def _backward(out_grad):
+            self.grad += out_grad; other.grad += out_grad
         out._backward = _backward
 
         return out
@@ -26,8 +26,8 @@ class Value:
 
         out = Value(self.data * other.data, (self, other))
 
-        def _backward():
-            self.grad += out.grad * other.data; other.grad += out.grad * self.data
+        def _backward(out_grad):
+            self.grad += out_grad * other.data; other.grad += out_grad * self.data
         out._backward = _backward
 
         return out
@@ -47,8 +47,8 @@ class Value:
 
             out = Value(self.data ** p, (self,))
 
-            def _backward():
-                self.grad += out.grad * p * self.data ** (p - 1)
+            def _backward(out_grad):
+                self.grad += out_grad * p * self.data ** (p - 1)
 
             out._backward = _backward
 
@@ -62,10 +62,12 @@ class Value:
 
             out = Value(self.data ** other.data, (self, other))
 
-            def _backward():
-                self.grad += (out.grad * other.data * self.data ** (other.data - 1))
+            saved_output = out.data
 
-                other.grad += (out.grad * out.data * np.log(self.data))
+            def _backward(out_grad):
+                self.grad += (out_grad * other.data * self.data ** (other.data - 1))
+
+                other.grad += (out_grad * saved_output * np.log(self.data))
 
             out._backward = _backward
 
@@ -96,8 +98,10 @@ class Value:
     def exp(self):
         out = Value(np.exp(self.data), (self,))
 
-        def _backward():
-            self.grad += out.grad * out.data
+        saved_output = out.data
+
+        def _backward(out_grad):
+            self.grad += out_grad * saved_output
         out._backward = _backward
 
         return out
@@ -108,8 +112,8 @@ class Value:
 
         out = Value(np.log(self.data), (self,))
 
-        def _backward():
-            self.grad += out.grad / self.data
+        def _backward(out_grad):
+            self.grad += out_grad / self.data
         out._backward = _backward
 
         return out
@@ -117,8 +121,8 @@ class Value:
     def sin(self):
         out = Value(np.sin(self.data), (self,))
 
-        def _backward():
-            self.grad += out.grad * np.cos(self.data)
+        def _backward(out_grad):
+            self.grad += out_grad * np.cos(self.data)
         out._backward = _backward
 
         return out
@@ -126,8 +130,8 @@ class Value:
     def cos(self):
         out = Value(np.cos(self.data), (self,))
 
-        def _backward():
-            self.grad -= out.grad * np.sin(self.data)
+        def _backward(out_grad):
+            self.grad -= out_grad * np.sin(self.data)
         out._backward = _backward
 
         return out
@@ -137,8 +141,8 @@ class Value:
     def relu(self):
         out = Value(max(0.0, self.data), (self,))
 
-        def _backward():
-            self.grad += out.grad * (1.0 if self.data > 0 else 0.0)
+        def _backward(out_grad):
+            self.grad += out_grad * (1.0 if self.data > 0 else 0.0)
 
         out._backward = _backward
 
@@ -148,8 +152,10 @@ class Value:
     def tanh(self):
         out = Value(np.tanh(self.data), (self,))
 
-        def _backward():
-            self.grad += out.grad * (1.0 - out.data ** 2)
+        saved_output = out.data
+
+        def _backward(out_grad):
+            self.grad += out_grad * (1.0 - saved_output ** 2)
 
         out._backward = _backward
 
@@ -165,8 +171,10 @@ class Value:
 
         out = Value(s, (self,))
 
-        def _backward():
-            self.grad += out.grad * out.data * (1.0 - out.data)
+        saved_output = out.data
+
+        def _backward(out_grad):
+            self.grad += out_grad * saved_output * (1.0 - saved_output)
 
         out._backward = _backward
 
@@ -195,7 +203,7 @@ class Value:
         self.grad = 1.0
 
         for node in reversed(topological_order):
-            node._backward()
+            node._backward(node.grad)
 
 
 if __name__ == "__main__":

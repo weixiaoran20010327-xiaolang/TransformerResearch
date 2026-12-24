@@ -39,7 +39,10 @@ class TensorAD:
 
     def __init__(self, data, _parents=(), _op='', requires_grad=True):
 
-        self.data = np.array(data, dtype=float, copy=True)
+        self._initialize(np.array(data, dtype=float, copy=True), _parents, _op, requires_grad)
+
+    def _initialize(self, data, _parents, _op, requires_grad):
+        self.data = data
         self.requires_grad = requires_grad
 
         self.grad = None
@@ -48,8 +51,8 @@ class TensorAD:
         self._prev = set(_parents)
         self._op = _op
 
-        self._backward = lambda: None
-        self._forward  = lambda: None
+        self._backward = lambda out_grad: None
+        self._forward  = lambda out: None
 
     ##########################################################
     def __add__(self, other):
@@ -60,13 +63,13 @@ class TensorAD:
         out_requires_grad = self.requires_grad or other.requires_grad
         out = TensorAD(out_data, (self, other), _op="add", requires_grad=out_requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += unbroadcast(out.grad, self.data.shape)
+                self.grad += unbroadcast(out_grad, self.data.shape)
             if other.requires_grad:
-                other.grad += unbroadcast(out.grad, other.data.shape)
+                other.grad += unbroadcast(out_grad, other.data.shape)
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.tangent + other.tangent
 
         out._backward = _backward
@@ -85,13 +88,13 @@ class TensorAD:
         out_requires_grad = self.requires_grad or other.requires_grad
         out = TensorAD(out_data, (self, other), _op="mul", requires_grad=out_requires_grad)
 
-        def _backward(create_graph=False):
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += unbroadcast(out.grad * other, self.data.shape)
+                self.grad += unbroadcast(out_grad * other, self.data.shape)
             if other.requires_grad:
-                other.grad += unbroadcast(out.grad * self, other.data.shape)
+                other.grad += unbroadcast(out_grad * self, other.data.shape)
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.tangent * other.data + other.tangent * self.data
 
         out._backward = _backward
@@ -118,13 +121,13 @@ class TensorAD:
         out_requires_grad = self.requires_grad or other.requires_grad
         out = TensorAD(out_data, (self, other), _op="matmul", requires_grad=out_requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad @ other.T
+                self.grad += out_grad @ other.T
             if other.requires_grad:
-                other.grad += self.T @ out.grad
+                other.grad += self.T @ out_grad
 
-        def _forward():
+        def _forward(out):
             out.tangent = (self.tangent @ other.data + self.data @ other.tangent)
 
         out._backward = _backward
@@ -142,11 +145,11 @@ class TensorAD:
 
         out = TensorAD(out_data, (self,), _op="transpose", requires_grad=self.requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad.T
+                self.grad += out_grad.T
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.tangent.T
 
         out._backward = _backward
@@ -180,11 +183,11 @@ class TensorAD:
         out = TensorAD(out_data,(self,), _op="pow", requires_grad=self.requires_grad)
 
         # Backward propagation
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * power * (self ** (power - 1))
+                self.grad += out_grad * power * (self ** (power - 1))
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.tangent * power * (self.data ** (power - 1))
 
         out._backward = _backward; out._forward = _forward
@@ -227,9 +230,9 @@ class TensorAD:
         out = TensorAD(out_data, (self,), _op="sum",
                        requires_grad=self.requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                grad = out.grad
+                grad = out_grad
 
                 if axis is not None and not keepdims:
                     axes = (axis,) if isinstance(axis, int) else axis
@@ -243,7 +246,7 @@ class TensorAD:
 
                 self.grad += TensorAD(np.ones_like(self.data), requires_grad=False) * grad
 
-        def _forward():
+        def _forward(out):
             out.tangent = np.sum(self.tangent, axis=axis, keepdims=keepdims)
 
         out._backward = _backward; out._forward = _forward
@@ -264,11 +267,11 @@ class TensorAD:
         out._prev = {self}
         original_shape = self.data.shape
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad.reshape(original_shape)
+                self.grad += out_grad.reshape(original_shape)
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.tangent.reshape(out.data.shape)
 
         out._backward = _backward; out._forward = _forward
@@ -281,13 +284,23 @@ class TensorAD:
     def exp(self):
 
         out_data = np.exp(self.data)
-        out = TensorAD(out_data, (self,), _op="exp", requires_grad=self.requires_grad)
+        return self._exp_from_output(np.asarray(out_data, dtype=float))
 
-        def _backward():
+    # Rebuild a differentiable node over the saved array for higher derivatives.
+    # The original output must never be retained by its own backward callback.
+    def _saved_unary_output(self, saved_output, op):
+        out = TensorAD.__new__(TensorAD)
+        out._initialize(saved_output, (self,), op, self.requires_grad)
+        return out
+
+    def _exp_from_output(self, saved_output):
+        out = self._saved_unary_output(saved_output, "exp")
+
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * out
+                self.grad += out_grad * self._exp_from_output(saved_output)
 
-        def _forward():
+        def _forward(out):
             out.tangent = out.data * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -303,11 +316,11 @@ class TensorAD:
         out_data = np.log(self.data)
         out = TensorAD(out_data, (self,), _op="log", requires_grad=self.requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * self ** (-1)
+                self.grad += out_grad * self ** (-1)
 
-        def _forward():
+        def _forward(out):
             out.tangent = self.data ** (-1) * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -320,11 +333,11 @@ class TensorAD:
         out_data = np.sin(self.data)
         out = TensorAD(out_data, (self,), _op="sin", requires_grad=self.requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * self.cos()
+                self.grad += out_grad * self.cos()
 
-        def _forward():
+        def _forward(out):
             out.tangent = np.cos(self.data) * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -337,11 +350,11 @@ class TensorAD:
         out_data = np.cos(self.data)
         out = TensorAD(out_data, (self,), _op="cos", requires_grad=self.requires_grad)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad -= out.grad * self.sin()
+                self.grad -= out_grad * self.sin()
 
-        def _forward():
+        def _forward(out):
             out.tangent = -np.sin(self.data) * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -354,13 +367,17 @@ class TensorAD:
     def tanh(self):
 
         out_data = np.tanh(self.data)
-        out = TensorAD(out_data, (self,), _op="tanh", requires_grad=self.requires_grad)
+        return self._tanh_from_output(np.asarray(out_data, dtype=float))
 
-        def _backward():
+    def _tanh_from_output(self, saved_output):
+        out = self._saved_unary_output(saved_output, "tanh")
+
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * (1 - out * out)
+                y = self._tanh_from_output(saved_output)
+                self.grad += out_grad * (1 - y * y)
 
-        def _forward():
+        def _forward(out):
             out.tangent = (1 - out.data ** 2) * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -381,11 +398,11 @@ class TensorAD:
 
         mask = (self.data > 0).astype(float)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * TensorAD(mask, requires_grad=False)
+                self.grad += out_grad * TensorAD(mask, requires_grad=False)
 
-        def _forward():
+        def _forward(out):
             out.tangent = mask * self.tangent
 
         out._backward = _backward; out._forward = _forward
@@ -401,19 +418,22 @@ class TensorAD:
 
         out_data = exp_shifted / np.sum(exp_shifted, axis=-1, keepdims=True)
         
-        out = TensorAD(out_data, (self,), _op="softmax", requires_grad=self.requires_grad)
+        return self._softmax_from_output(np.asarray(out_data, dtype=float))
 
-        def _backward():
+    def _softmax_from_output(self, saved_output):
+        out = self._saved_unary_output(saved_output, "softmax")
+
+        def _backward(out_grad):
             if self.requires_grad:
-                p = out
-                g = out.grad
+                p = self._softmax_from_output(saved_output)
+                g = out_grad
 
                 dot = (p * g).sum(axis=-1, keepdims=True)
                 grad_x = p * (g - dot)
 
                 self.grad += grad_x
 
-        def _forward():
+        def _forward(out):
             p = out.data
             v = self.tangent
 
@@ -464,7 +484,7 @@ class TensorAD:
 
         for node in reversed(topological_order):
             if node.requires_grad:
-                node._backward()
+                node._backward(node.grad)
 
     ##########################################################
     ################## Forward Propagation ###################
@@ -504,7 +524,7 @@ class TensorAD:
 
         # Propagate tangents in topological order
         for node in topological_order:
-            node._forward()
+            node._forward(node)
 
         return self.tangent
 

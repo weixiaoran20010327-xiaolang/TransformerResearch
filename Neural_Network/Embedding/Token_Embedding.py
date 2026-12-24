@@ -285,6 +285,7 @@ if __name__ == "__main__":
         X_mutation * Tensor(G, requires_grad=False)
     ).sum()
 
+    model.E.grad.fill(0.0)
     mutation_loss.backward()
 
     expected_mutation_grad = np.zeros_like(
@@ -328,6 +329,7 @@ if __name__ == "__main__":
 
     total_loss = loss1 + loss2
 
+    model.E.grad.fill(0.0)
     total_loss.backward()
 
     expected_branch_grad = np.zeros_like(

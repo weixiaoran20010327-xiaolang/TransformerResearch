@@ -40,7 +40,7 @@ class Tensor:
 
         self._prev = set(_parents) if self.requires_grad else set()
         self._op = _op if self.requires_grad else ""
-        self._backward = lambda: None
+        self._backward = lambda out_grad: None
 
     def __add__(self, other):
         other = (other if isinstance(other, Tensor) else Tensor(other, requires_grad=False))
@@ -54,12 +54,12 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += unbroadcast(out.grad, self.data.shape)
+                self.grad += unbroadcast(out_grad, self.data.shape)
 
             if other.requires_grad:
-                other.grad += unbroadcast(out.grad, other.data.shape)
+                other.grad += unbroadcast(out_grad, other.data.shape)
 
         out._backward = _backward
 
@@ -80,11 +80,11 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += unbroadcast(out.grad * other.data, self.data.shape)
+                self.grad += unbroadcast(out_grad * other.data, self.data.shape)
             if other.requires_grad:
-                other.grad += unbroadcast(out.grad * self.data, other.data.shape)
+                other.grad += unbroadcast(out_grad * self.data, other.data.shape)
 
         out._backward = _backward
 
@@ -114,11 +114,11 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += unbroadcast(out.grad @ np.swapaxes(other.data, -1, -2), self.data.shape)
+                self.grad += unbroadcast(out_grad @ np.swapaxes(other.data, -1, -2), self.data.shape)
             if other.requires_grad:
-                other.grad += unbroadcast(np.swapaxes(self.data, -1, -2) @ out.grad, other.data.shape)
+                other.grad += unbroadcast(np.swapaxes(self.data, -1, -2) @ out_grad, other.data.shape)
 
         out._backward = _backward
 
@@ -150,12 +150,12 @@ class Tensor:
             return out
 
         # Backward propagation
-        def _backward():
+        def _backward(out_grad):
             if power == 0:
                 return
 
             if self.requires_grad:
-                self.grad += out.grad * power * (self.data ** (power - 1))
+                self.grad += out_grad * power * (self.data ** (power - 1))
 
         out._backward = _backward
 
@@ -178,9 +178,9 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                grad = out.grad
+                grad = out_grad
 
                 # Restore reduced dimensions if necessary
                 if axis is not None and not keepdims and grad.ndim < self.data.ndim:
@@ -227,9 +227,9 @@ class Tensor:
 
         original_shape = self.data.shape
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad.reshape(original_shape)
+                self.grad += out_grad.reshape(original_shape)
 
         out._backward = _backward
 
@@ -255,9 +255,9 @@ class Tensor:
         normalized_axes = tuple(a + ndim if a < 0 else a for a in axes)
         inverse_axes = np.argsort(normalized_axes)
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad.transpose(inverse_axes)
+                self.grad += out_grad.transpose(inverse_axes)
 
         out._backward = _backward
 
@@ -297,9 +297,9 @@ class Tensor:
         # Preserve indices for backward propagation
         indices = indices.copy()
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                np.add.at(self.grad, indices, out.grad)
+                np.add.at(self.grad, indices, out_grad)
 
         out._backward = _backward
 
@@ -360,11 +360,10 @@ class Tensor:
         # Split at the original boundaries, including repeated inputs.
         boundaries = np.cumsum([t.data.shape[axis] for t in tensors[:-1]])
 
-        def _backward():
-            if out.requires_grad:
-                for t, grad in zip(tensors, np.split(out.grad, boundaries, axis=axis)):
-                    if t.requires_grad:
-                        t.grad += grad
+        def _backward(out_grad):
+            for t, grad in zip(tensors, np.split(out_grad, boundaries, axis=axis)):
+                if t.requires_grad:
+                    t.grad += grad
 
         out._backward = _backward
         return out
@@ -378,9 +377,9 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * (self.data > 0)
+                self.grad += out_grad * (self.data > 0)
         out._backward = _backward
 
         return out
@@ -392,9 +391,11 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        saved_output = out.data
+
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * (1.0 - out.data ** 2)
+                self.grad += out_grad * (1.0 - saved_output ** 2)
         out._backward = _backward
 
         return out
@@ -407,9 +408,11 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        saved_output = out.data
+
+        def _backward(out_grad):
             if self.requires_grad:
-                self.grad += out.grad * out.data * (1.0 - out.data)
+                self.grad += out_grad * saved_output * (1.0 - saved_output)
         out._backward = _backward
 
         return out
@@ -428,10 +431,12 @@ class Tensor:
         if not out.requires_grad:
             return out
 
-        def _backward():
+        saved_output = out.data
+
+        def _backward(out_grad):
             if self.requires_grad:
-                p = out.data
-                g = out.grad
+                p = saved_output
+                g = out_grad
 
                 dot = (p * g).sum(axis=axis, keepdims=True)
                 grad_x = p * (g - dot)
@@ -487,18 +492,25 @@ class Tensor:
 
         topological_order = []
         visited = set()
+        stack = [(self, False)]
 
-        def build_topological_order(v):
+        while stack:
+            node, expanded = stack.pop()
 
-            if v not in visited:
-                visited.add(v)
+            if expanded:
+                # 所有父节点都已处理，按后序加入拓扑序列
+                topological_order.append(node)
+                continue
 
-                for parent in v._prev:
-                    build_topological_order(parent)
-                # 直到遇到某个元素例如 x，x._pre = set()，从而 for 循环被打断，开始执行 topological_order.append(x)
-                topological_order.append(v)
+            if node in visited:
+                continue
 
-        build_topological_order(self)
+            visited.add(node)
+
+            # 先压入退出操作，再逆序压入父节点，保持原递归的访问顺序
+            stack.append((node, True))
+            for parent in reversed(tuple(node._prev)):
+                stack.append((parent, False))
 
         for node in topological_order:
             if node.requires_grad and not node.is_leaf:
@@ -507,7 +519,54 @@ class Tensor:
         self.grad += cotangent
 
         for node in reversed(topological_order):
-            node._backward()
+            node._backward(node.grad)
+
+
+    # def backward(self, cotangent=None):
+
+    #     if not self.requires_grad:
+    #         raise RuntimeError(
+    #             "Cannot call backward() on a tensor that does not require gradients."
+    #         )
+
+    #     if cotangent is None:
+    #         if self.data.size != 1:
+    #             raise RuntimeError(
+    #                 "backward() requires an explicit cotangent for outputs with multiple or zero elements."
+    #             )
+    #         cotangent = np.ones_like(self.data)
+    #     else:
+    #         if isinstance(cotangent, Tensor):
+    #             cotangent = cotangent.data
+    #         cotangent = np.array(cotangent, dtype=self.data.dtype, copy=True)
+    #         if cotangent.shape != self.data.shape:
+    #             raise ValueError("Cotangent shape must match output shape.")
+    #         if not np.isfinite(cotangent).all():
+    #             raise ValueError("Cotangent must not contain NaN or Inf.")
+
+    #     topological_order = []
+    #     visited = set()
+
+    #     def build_topological_order(v):
+
+    #         if v not in visited:
+    #             visited.add(v)
+
+    #             for parent in v._prev:
+    #                 build_topological_order(parent)
+    #             # 直到遇到某个元素例如 x，x._pre = set()，从而 for 循环被打断，开始执行 topological_order.append(x)
+    #             topological_order.append(v)
+
+    #     build_topological_order(self)
+
+    #     for node in topological_order:
+    #         if node.requires_grad and not node.is_leaf:
+    #             node.grad.fill(0.0)
+
+    #     self.grad += cotangent
+
+    #     for node in reversed(topological_order):
+    #         node._backward(node.grad)
 
 
 
