@@ -8,7 +8,7 @@ DATA_PATH = (
 )
 
 PROCESSED_DIR = EXPERIMENT_DIR / "processed"
-CHECKPOINT_DIR = EXPERIMENT_DIR / "checkpoints" / "yishan_gpt"
+CHECKPOINT_DIR = EXPERIMENT_DIR / "checkpoints" / "yishan_gpt_4L_30E"
 
 TRAIN_PATH = PROCESSED_DIR / "train_sequences.npz"
 VAL_PATH = PROCESSED_DIR / "val_sequences.npz"
@@ -33,7 +33,7 @@ BETA2 = 0.999
 EPS = 1e-8
 WEIGHT_DECAY = 0.01
 
-NUM_EPOCHS = 1
+NUM_EPOCHS = 30
 
 BEST_CHECKPOINT_PATH = CHECKPOINT_DIR / "best.npz"
 LAST_CHECKPOINT_PATH = CHECKPOINT_DIR / "last.npz"
