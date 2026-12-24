@@ -491,26 +491,22 @@ class Tensor:
                 raise ValueError("Cotangent must not contain NaN or Inf.")
 
         topological_order = []
-        visited = set()
-        stack = [(self, False)]
+        visited = {self}
+        stack = [(self, iter(self._prev))]
 
         while stack:
-            node, expanded = stack.pop()
+            node, parents = stack[-1]
 
-            if expanded:
-                # 所有父节点都已处理，按后序加入拓扑序列
+            try:
+                parent = next(parents)
+            except StopIteration:
+                stack.pop()
                 topological_order.append(node)
                 continue
 
-            if node in visited:
-                continue
-
-            visited.add(node)
-
-            # 先压入退出操作，再逆序压入父节点，保持原递归的访问顺序
-            stack.append((node, True))
-            for parent in reversed(tuple(node._prev)):
-                stack.append((parent, False))
+            if parent not in visited:
+                visited.add(parent)
+                stack.append((parent, iter(parent._prev)))
 
         for node in topological_order:
             if node.requires_grad and not node.is_leaf:
